@@ -1,0 +1,167 @@
+name: Semver release (reusable)
+
+# Generic: on a merged PR, computes the next semantic version from the PR title
+# (same rules as semver-pr-title.yml) and the latest tag, tags the merge commit,
+# and creates a GitHub release with the PR description as notes. Optional files
+# get the version stamped in, are attached to the release and kept as a
+# workflow artifact. Call it from a workflow triggered by
+# pull_request: types [closed], with `contents: write`.
+on:
+  workflow_call:
+    inputs:
+      tag-prefix:
+        type: string
+        default: v
+      initial-version:
+        description: Version used as "latest" when the repo has no tag yet
+        type: string
+        default: 0.0.0
+      minor-types:
+        type: string
+        default: feat
+      patch-types:
+        type: string
+        default: fix perf refactor
+      files:
+        description: Files to attach to the release, one per line (optional)
+        type: string
+        default: ""
+      stamp-placeholder:
+        description: Text replaced by the tag inside the files; empty = no stamping
+        type: string
+        default: "{{VERSION}}"
+      artifact-name:
+        description: Workflow artifact name prefix for the files
+        type: string
+        default: release-files
+      retention-days:
+        type: number
+        default: 90
+      major-tag:
+        description: Also move a floating major tag (e.g. v2) to the new release
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        value: ${{ jobs.release.outputs.tag }}
+      bump:
+        value: ${{ jobs.release.outputs.bump }}
+
+jobs:
+  release:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      bump: ${{ steps.version.outputs.bump }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: Next version
+        id: version
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          PREFIX: ${{ inputs.tag-prefix }}
+          INITIAL: ${{ inputs.initial-version }}
+          MINOR: ${{ inputs.minor-types }}
+          PATCH: ${{ inputs.patch-types }}
+        run: |
+          TYPE=$(printf '%s' "$TITLE" | sed -E 's/^([a-z]+).*/\1/')
+          if printf '%s' "$TITLE" | grep -Eq '^[a-z]+(\([^)]*\))?!:' || printf '%s' "$BODY" | grep -q 'BREAKING CHANGE:'; then
+            BUMP=major
+          elif printf ' %s ' "$MINOR" | grep -q " ${TYPE} "; then
+            BUMP=minor
+          elif printf ' %s ' "$PATCH" | grep -q " ${TYPE} "; then
+            BUMP=patch
+          else
+            BUMP=none
+          fi
+          echo "bump=${BUMP}" >> "$GITHUB_OUTPUT"
+          if [ "$BUMP" = none ]; then
+            echo "::notice::'${TYPE}' PR — no release"
+            exit 0
+          fi
+          LAST=$(git tag -l "${PREFIX}[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname | head -n1)
+          BASE=${LAST#"$PREFIX"}
+          BASE=${BASE:-$INITIAL}
+          IFS=. read -r MA MI PA <<< "$BASE"
+          case "$BUMP" in
+            major) MA=$((MA+1)); MI=0; PA=0 ;;
+            minor) MI=$((MI+1)); PA=0 ;;
+            patch) PA=$((PA+1)) ;;
+          esac
+          TAG="${PREFIX}${MA}.${MI}.${PA}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::${TAG} already exists"; exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "### ${LAST:-none} → **${TAG}** (${BUMP})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare notes and files
+        id: files
+        if: steps.version.outputs.bump != 'none'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          FILES: ${{ inputs.files }}
+          PH: ${{ inputs.stamp-placeholder }}
+        run: |
+          mkdir -p dist/files
+          { printf '%s (#%s)\n\n' "$TITLE" "$NUMBER"; printf '%s\n' "$BODY"; } > dist/notes.md
+          COUNT=0
+          while IFS= read -r F; do
+            F=$(printf '%s' "$F" | xargs)
+            [ -z "$F" ] && continue
+            test -f "$F" || { echo "::error::Release file not found: $F"; exit 1; }
+            NAME=$(basename "$F"); BASE="${NAME%.*}"; EXT="${NAME##*.}"
+            [ "$BASE" = "$NAME" ] && OUT="${NAME}-${TAG}" || OUT="${BASE}-${TAG}.${EXT}"
+            if [ -n "$PH" ]; then
+              PH="$PH" TAG="$TAG" perl -pe 's/\Q$ENV{PH}\E/$ENV{TAG}/g' "$F" > "dist/files/${OUT}"
+            else
+              cp "$F" "dist/files/${OUT}"
+            fi
+            COUNT=$((COUNT+1))
+          done <<< "$FILES"
+          echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
+
+      - name: Keep files as a workflow artifact
+        if: steps.version.outputs.bump != 'none' && steps.files.outputs.count != '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}-${{ steps.version.outputs.tag }}
+          path: dist/files/
+          retention-days: ${{ inputs.retention-days }}
+
+      - name: Tag and create GitHub release
+        if: steps.version.outputs.bump != 'none'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          shopt -s nullglob
+          gh release create "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${SHA}" \
+            --title "${TAG}" \
+            --notes-file dist/notes.md \
+            dist/files/*
+
+      - name: Move the floating major tag
+        if: steps.version.outputs.bump != 'none' && inputs.major-tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          MAJOR="${TAG%%.*}"
+          git tag -f "${MAJOR}" "${SHA}"
+          git push -f origin "refs/tags/${MAJOR}"
+          echo "::notice::${MAJOR} → ${TAG}"

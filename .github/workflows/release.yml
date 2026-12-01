@@ -1,0 +1,18 @@
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: whO-1/shared/.github/workflows/semver-release.yml@main
+    with:
+      # only the shared repository moves a floating major tag (v1, v2…) for projects that pin a major
+      major-tag: ${{ github.repository == 'whO-1/shared' }}
+      # files: |                 # optional: attached to the release + kept as an artifact
+      #   dist/app.zip
+      # stamp-placeholder: "{{VERSION}}"

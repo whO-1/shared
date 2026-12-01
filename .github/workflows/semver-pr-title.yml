@@ -1,0 +1,70 @@
+name: Semver PR title (reusable)
+
+# Generic: checks that a PR title follows Conventional Commits and reports the
+# version bump it will release on merge. Call it from a workflow triggered by
+# pull_request (opened, edited, synchronize, reopened).
+#   type!: …  or "BREAKING CHANGE:" in the description → major
+#   <minor-types>: …                                   → minor
+#   <patch-types>: …                                   → patch
+#   any other allowed type                             → no release
+on:
+  workflow_call:
+    inputs:
+      types:
+        description: Allowed types, space-separated
+        type: string
+        default: feat fix perf refactor docs chore ci test style build revert
+      minor-types:
+        description: Types that release a minor version
+        type: string
+        default: feat
+      patch-types:
+        description: Types that release a patch version
+        type: string
+        default: fix perf refactor
+      require-scope:
+        description: Require a scope, e.g. feat(api)
+        type: boolean
+        default: false
+    outputs:
+      bump:
+        description: major | minor | patch | none
+        value: ${{ jobs.check.outputs.bump }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      bump: ${{ steps.bump.outputs.bump }}
+    steps:
+      - name: Check title and compute bump
+        id: bump
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          TYPES: ${{ inputs.types }}
+          MINOR: ${{ inputs.minor-types }}
+          PATCH: ${{ inputs.patch-types }}
+          REQUIRE_SCOPE: ${{ inputs.require-scope }}
+        run: |
+          ALT=$(echo $TYPES | tr ' ' '|')
+          SCOPE='(\([a-z0-9._/-]+\))?'
+          [ "$REQUIRE_SCOPE" = true ] && SCOPE='\([a-z0-9._/-]+\)'
+          RE="^(${ALT})${SCOPE}(!)?: .+"
+          if ! printf '%s' "$TITLE" | grep -Eq "$RE"; then
+            echo "::error::PR title must follow Conventional Commits (types: ${TYPES}), e.g. 'feat(scope): …', 'fix: …', 'feat!: …' for a breaking change. Got: ${TITLE}"
+            exit 1
+          fi
+          TYPE=$(printf '%s' "$TITLE" | sed -E 's/^([a-z]+).*/\1/')
+          if printf '%s' "$TITLE" | grep -Eq '^[a-z]+(\([^)]*\))?!:' || printf '%s' "$BODY" | grep -q 'BREAKING CHANGE:'; then
+            BUMP=major
+          elif printf ' %s ' "$MINOR" | grep -q " ${TYPE} "; then
+            BUMP=minor
+          elif printf ' %s ' "$PATCH" | grep -q " ${TYPE} "; then
+            BUMP=patch
+          else
+            BUMP=none
+          fi
+          echo "bump=${BUMP}" >> "$GITHUB_OUTPUT"
+          echo "### Release on merge: **${BUMP}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::This PR releases: ${BUMP}"
