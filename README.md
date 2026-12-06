@@ -1,14 +1,36 @@
 # shared
 
-Shared setup for all projects, used as a GitHub template: semantic versioning and GitHub releases from the pull request title.
+Shared setup for all projects, used as a GitHub template: build and test on every PR, semantic versioning and GitHub releases from the pull request title.
 
 ## New project
 
 1. **Use this template** → create the repository.
 2. Settings → Actions → General → Workflow permissions → **Read and write permissions**.
-3. Open PRs with a [Conventional Commits](https://www.conventionalcommits.org) title; merging releases the version.
+3. Settings → Rules → Rulesets → New ruleset → **Import a ruleset** → `.github/rulesets/main.json` → Create.
+4. Settings → General → Pull Requests: only **Allow squash merging** (default message: *Pull request title and description*), ☑ **Automatically delete head branches**.
+5. Edit `ci/build.sh` and `ci/test.sh` for the project (keep them, even as no-ops).
+6. Open PRs with a [Conventional Commits](https://www.conventionalcommits.org) title; merging releases the version.
 
-To add it to an existing repository, copy `.github/workflows/pr-title.yml` and `release.yml`.
+To add it to an existing repository, copy `.github/workflows/ci.yml`, `pr-title.yml`, `release.yml`, `.github/rulesets/main.json` and `ci/`.
+
+## Build and test
+
+`ci.yml` runs on every PR to `main` and every push to `main`: **build** (`ci/build.sh`), then **test** (`ci/test.sh`). The check fails if either fails, or if a project has no `ci/build.sh` / `ci/test.sh`. Both run from the repository root on Ubuntu with `bash -eo pipefail`.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `build-command` | `bash ci/build.sh` | Build command |
+| `test-command` | `bash ci/test.sh` | Test command |
+| `working-directory` | `.` | Where both run |
+| `python-version` / `node-version` / `dotnet-version` | none | Set up that language first (`actions/setup-*`) |
+
+## Rules for `main` (`.github/rulesets/main.json`)
+
+- Changes only through a pull request, **squash merge** only (the commit keeps the PR title the release reads); no approvals needed.
+- Required checks: **`pr-title / check`** (title format) and **`ci / build-test`** (build + tests), from GitHub Actions only.
+- No force-push, no deleting `main`. Admins can bypass inside a PR only.
+
+Templates don't copy settings: import the ruleset in every new repository. Rulesets on **private** repositories need GitHub Pro (or Team).
 
 ## Versioning from the PR title
 
@@ -29,7 +51,8 @@ On merge, `release.yml` tags the merge commit with the next version and creates 
 |---|---|
 | `semver-pr-title.yml` | Reusable: checks the PR title, reports the bump |
 | `semver-release.yml` | Reusable: next version, tag, GitHub release, release files |
-| `pr-title.yml`, `release.yml` | Callers copied into every project; they call the reusable ones `@main` (the copies of `semver-*.yml` in a new project are unused and can be deleted) |
+| `build-test.yml` | Reusable: build command, then test command |
+| `ci.yml`, `pr-title.yml`, `release.yml` | Callers copied into every project; they call the reusable ones `@main` (the copies of `build-test.yml` and `semver-*.yml` in a new project are unused and can be deleted) |
 
 Projects call `@main`, so every change merged here applies to all projects at their next run — keep `main` working (changes go through PRs). To stay on one major version instead, call `@v1` / `@v2`; those tags follow the latest release of that major.
 

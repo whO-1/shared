@@ -1,0 +1,84 @@
+name: Build and test (reusable)
+
+# Generic: checks out the project, optionally sets up a language, then runs the
+# project's build command and its test command, in that order. Every project has
+# both (the template ships ci/build.sh and ci/test.sh; a project with nothing to
+# build or test keeps them as no-ops). Call it from a workflow triggered by
+# pull_request and push to the default branch.
+on:
+  workflow_call:
+    inputs:
+      build-command:
+        description: Builds the project (run from working-directory)
+        type: string
+        default: bash ci/build.sh
+      test-command:
+        description: Runs the tests (run from working-directory); a failing exit code fails the check
+        type: string
+        default: bash ci/test.sh
+      working-directory:
+        type: string
+        default: .
+      python-version:
+        description: Set up Python first, e.g. "3.12" (empty = use the runner's)
+        type: string
+        default: ""
+      node-version:
+        description: Set up Node.js first, e.g. "22" (empty = use the runner's)
+        type: string
+        default: ""
+      dotnet-version:
+        description: Set up .NET first, e.g. "9.0.x" (empty = use the runner's)
+        type: string
+        default: ""
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - if: inputs.python-version != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - if: inputs.node-version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+      - if: inputs.dotnet-version != ''
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Check the project defines build and test
+        env:
+          BUILD: ${{ inputs.build-command }}
+          TEST: ${{ inputs.test-command }}
+        run: |
+          missing=0
+          for cmd in "$BUILD" "$TEST"; do
+            case "$cmd" in
+              "bash ci/"*) f="${cmd#bash }"
+                if [ ! -f "$f" ]; then
+                  echo "::error file=$f::Missing $f - every project needs it (copy it from whO-1/shared; keep it as a no-op if there's nothing to run)"
+                  missing=1
+                fi ;;
+            esac
+          done
+          exit $missing
+
+      - name: Build
+        env:
+          CMD: ${{ inputs.build-command }}
+        run: bash -eo pipefail -c "$CMD"
+
+      - name: Test
+        env:
+          CMD: ${{ inputs.test-command }}
+        run: bash -eo pipefail -c "$CMD"
