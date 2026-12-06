@@ -44,11 +44,11 @@
         "do_not_enforce_on_create": true,
         "required_status_checks": [
           {
-            "context": "pr-title / check",
+            "context": "pr-title",
             "integration_id": 15368
           },
           {
-            "context": "ci / build-test",
+            "context": "build-test",
             "integration_id": 15368
           }
         ]

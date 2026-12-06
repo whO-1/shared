@@ -1,0 +1,25 @@
+name: checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: whO-1/shared/.github/actions/pr-title@main
+
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: whO-1/shared/.github/actions/build-test@main
+        # with:                    # optional, see .github/actions/build-test in whO-1/shared
+        #   python-version: "3.12"

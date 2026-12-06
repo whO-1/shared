@@ -11,11 +11,14 @@ Shared setup for all projects, used as a GitHub template: build and test on ever
 5. Edit `ci/build.sh` and `ci/test.sh` for the project (keep them, even as no-ops).
 6. Open PRs with a [Conventional Commits](https://www.conventionalcommits.org) title; merging releases the version.
 
-To add it to an existing repository, copy `.github/workflows/ci.yml`, `pr-title.yml`, `release.yml`, `.github/rulesets/main.json` and `ci/`.
+To add it to an existing repository, copy `.github/workflows/checks.yml`, `release.yml`, `.github/rulesets/main.json` and `ci/`.
 
 ## Build and test
 
-`ci.yml` runs on every PR to `main` and every push to `main`: **build** (`ci/build.sh`), then **test** (`ci/test.sh`). The check fails if either fails, or if a project has no `ci/build.sh` / `ci/test.sh`. Both run from the repository root on Ubuntu with `bash -eo pipefail`.
+`checks.yml` (workflow **checks**) has two jobs, shown in a PR as `checks / pr-title` and `checks / build-test`:
+
+- **`pr-title`** (PRs only): the title follows Conventional Commits.
+- **`build-test`** (every PR to `main` and every push to `main`): **build** (`ci/build.sh`), then **test** (`ci/test.sh`). The check fails if either fails, or if a project has no `ci/build.sh` / `ci/test.sh`. Both run from the repository root on Ubuntu with `bash -eo pipefail`.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -27,7 +30,7 @@ To add it to an existing repository, copy `.github/workflows/ci.yml`, `pr-title.
 ## Rules for `main` (`.github/rulesets/main.json`)
 
 - Changes only through a pull request, **squash merge** only (the commit keeps the PR title the release reads); no approvals needed.
-- Required checks: **`pr-title / check`** (title format) and **`ci / build-test`** (build + tests), from GitHub Actions only.
+- Required checks: **`pr-title`** (title format) and **`build-test`** (build + tests), from GitHub Actions only.
 - No force-push, no deleting `main`. Admins can bypass inside a PR only.
 
 Templates don't copy settings: import the ruleset in every new repository. Rulesets on **private** repositories need GitHub Pro (or Team).
@@ -49,10 +52,12 @@ On merge, `release.yml` tags the merge commit with the next version and creates 
 
 | File | Role |
 |---|---|
-| `semver-pr-title.yml` | Reusable: checks the PR title, reports the bump |
+| `actions/pr-title` | Composite action: checks the PR title, reports the bump |
+| `actions/build-test` | Composite action: build command, then test command |
+| `semver-pr-title.yml` | Reusable workflow (older callers): checks the PR title |
 | `semver-release.yml` | Reusable: next version, tag, GitHub release, release files |
-| `build-test.yml` | Reusable: build command, then test command |
-| `ci.yml`, `pr-title.yml`, `release.yml` | Callers copied into every project; they call the reusable ones `@main` (the copies of `build-test.yml` and `semver-*.yml` in a new project are unused and can be deleted) |
+| `build-test.yml` | Reusable workflow (older callers): build, then test |
+| `checks.yml`, `release.yml` | Copied into every project; they use the actions and `semver-release.yml` from here `@main` (the copies of `actions/`, `build-test.yml` and `semver-*.yml` in a new project are unused and can be deleted) |
 
 Projects call `@main`, so every change merged here applies to all projects at their next run — keep `main` working (changes go through PRs). To stay on one major version instead, call `@v1` / `@v2`; those tags follow the latest release of that major.
 
