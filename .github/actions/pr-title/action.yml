@@ -1,0 +1,58 @@
+name: PR title
+description: >-
+  Checks that the PR title follows Conventional Commits and reports the version
+  bump it releases on merge. Use in a job named pr-title, on pull_request
+  (opened, edited, synchronize, reopened). type!: … or "BREAKING CHANGE:" in the
+  description → major; minor-types → minor; patch-types → patch; other → none.
+inputs:
+  types:
+    description: Allowed types, space-separated
+    default: feat fix perf refactor docs chore ci test style build revert
+  minor-types:
+    description: Types that release a minor version
+    default: feat
+  patch-types:
+    description: Types that release a patch version
+    default: fix perf refactor
+  require-scope:
+    description: Require a scope, e.g. feat(api)
+    default: "false"
+outputs:
+  bump:
+    description: major | minor | patch | none
+    value: ${{ steps.bump.outputs.bump }}
+runs:
+  using: composite
+  steps:
+    - name: Check title and compute bump
+      id: bump
+      shell: bash
+      env:
+        TITLE: ${{ github.event.pull_request.title }}
+        BODY: ${{ github.event.pull_request.body }}
+        TYPES: ${{ inputs.types }}
+        MINOR: ${{ inputs.minor-types }}
+        PATCH: ${{ inputs.patch-types }}
+        REQUIRE_SCOPE: ${{ inputs.require-scope }}
+      run: |
+        ALT=$(echo "$TYPES" | tr ' ' '|')
+        SCOPE='(\([a-z0-9._/-]+\))?'
+        [ "$REQUIRE_SCOPE" = true ] && SCOPE='\([a-z0-9._/-]+\)'
+        RE="^(${ALT})${SCOPE}(!)?: .+"
+        if ! printf '%s' "$TITLE" | grep -Eq "$RE"; then
+          echo "::error::PR title must follow Conventional Commits (types: ${TYPES}), e.g. 'feat(scope): …', 'fix: …', 'feat!: …' for a breaking change. Got: ${TITLE}"
+          exit 1
+        fi
+        TYPE=$(printf '%s' "$TITLE" | sed -E 's/^([a-z]+).*/\1/')
+        if printf '%s' "$TITLE" | grep -Eq '^[a-z]+(\([^)]*\))?!:' || printf '%s' "$BODY" | grep -q 'BREAKING CHANGE:'; then
+          BUMP=major
+        elif printf ' %s ' "$MINOR" | grep -q " ${TYPE} "; then
+          BUMP=minor
+        elif printf ' %s ' "$PATCH" | grep -q " ${TYPE} "; then
+          BUMP=patch
+        else
+          BUMP=none
+        fi
+        echo "bump=${BUMP}" >> "$GITHUB_OUTPUT"
+        echo "### Release on merge: **${BUMP}**" >> "$GITHUB_STEP_SUMMARY"
+        echo "::notice::This PR releases: ${BUMP}"
